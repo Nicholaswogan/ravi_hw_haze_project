@@ -1,0 +1,15 @@
+name: haze2
+channels:
+  - conda-forge
+dependencies:
+  - python=3.15.2
+  - photochem=0.9.3
+  - numba=0.68.1
+  - scipy=1.18.1
+  - numpy=2.5.5
+  - mpi4py=4.1.2
+  - matplotlib=3.11.2
+  - jupyter=1.1.1
+  - jupytext=1.19.7
+  - threadpoolctl=3.8.0
+  - tqdm=4.70.1

@@ -1,0 +1,8 @@
+.ipynb_checkpoints
+.DS_Store
+*.ipynb
+__pycache__
+reference
+scripts
+hwo_population_spectral_library_work
+/coupled_grid/
