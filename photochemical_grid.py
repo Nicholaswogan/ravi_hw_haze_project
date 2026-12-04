@@ -14,7 +14,11 @@ ROOT = Path(__file__).resolve().parent
 MECHANISM_FILE = ROOT / 'input/zahnle_HNOC.yaml'
 SETTINGS_FILE = ROOT / 'input/settings_archean_base.yaml'
 PT_FILE = ROOT / 'input/nominal_archean_pt.txt'
-STAR_FILES = {star: ROOT / f'input/{star}star_0.75.txt' for star in ('k', 'g', 'f')}
+STAR_FILES = {
+    'k': ROOT / 'input/kstar_peacock_0.75.txt',  # HD 32147
+    'g': ROOT / 'input/gstar_0.75.txt',  # Sun
+    'f': ROOT / 'input/fstar_0.75.txt',  # WASP-17
+}
 RATIOS = 10.0**np.arange(-2, 0.01, .1)
 CO2_PRESSURE = 0.025  # bar
 GRID_FILE = ROOT / 'results/photochemical_grid.h5'
