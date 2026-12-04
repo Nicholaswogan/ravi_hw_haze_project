@@ -7,6 +7,7 @@ import traceback
 import h5py
 import numpy as np
 from photochem import EvoAtmosphere, EvoAtmosphereState, __version__ as photochem_version
+from scipy.constants import Avogadro
 from calibration import modern_earth_like_eddy
 
 ROOT = Path(__file__).resolve().parent
@@ -20,6 +21,11 @@ GRID_FILE = ROOT / 'results/photochemical_grid.h5'
 SCHEMA_VERSION = 1
 
 
+def _set_surface_pressures(pc, co2_pressure, ch4_pressure):
+    pc.set_lower_bc('CO2', bc_type='press', press=co2_pressure * 1.e6)
+    pc.set_lower_bc('CH4', bc_type='press', press=ch4_pressure * 1.e6)
+
+
 def make_model(flux_file, ch4_to_co2):
     pc = EvoAtmosphere(
         mechanism_file=str(MECHANISM_FILE),
@@ -31,9 +37,7 @@ def make_model(flux_file, ch4_to_co2):
     pc.var.max_order = 1
     pc.var.nsteps_before_giveup = 15_000
 
-    pc.set_lower_bc('CO2', bc_type='press', press=CO2_PRESSURE*1e6)
-    p_ch4 = ch4_to_co2*CO2_PRESSURE
-    pc.set_lower_bc('CH4', bc_type='press', press=p_ch4*1e6)
+    _set_surface_pressures(pc, CO2_PRESSURE, ch4_to_co2 * CO2_PRESSURE)
 
     return pc
 
@@ -160,8 +164,14 @@ def _save_result(grid, result, star_files=STAR_FILES):
     print(f'{star.upper()}  CH4/CO2={ratio:.6g}  {status}', flush=True)
 
 
-def load_case(filename, star, ratio, *, star_files=STAR_FILES):
-    """Return a restored atmosphere and its convergence status."""
+def load_case(filename, star, ratio, *, pc=None, star_files=STAR_FILES):
+    """Return a restored atmosphere and its convergence status.
+
+    If supplied, `pc` is updated in place. It must already use the case's
+    stellar spectrum, mechanism, and settings. The case's CO2 and CH4
+    surface pressures are reapplied before restoring the atmosphere.
+    Other boundary conditions and solver settings come from `pc`.
+    """
     star = star.lower()
     if star not in star_files:
         raise ValueError(f'Unknown star {star!r}')
@@ -180,10 +190,41 @@ def load_case(filename, star, ratio, *, star_files=STAR_FILES):
             raise RuntimeError(f'{group.attrs["error_type"]}: {group.attrs["error_message"]}')
         state = {key: dataset[...] for key, dataset in group['state'].items()}
         saved_ratio = group.attrs['ch4_to_co2']
+        co2_pressure = group.attrs['co2_pressure_bar']
+        ch4_pressure = group.attrs['ch4_pressure_bar']
 
-    pc = make_model(star_files[star], saved_ratio)
-    pc.initialize_from_state(EvoAtmosphereState.from_dict(state))
+    snapshot = EvoAtmosphereState.from_dict(state)
+    if pc is None:
+        pc = make_model(star_files[star], saved_ratio)
+    else:
+        _set_surface_pressures(pc, co2_pressure, ch4_pressure)
+    pc.initialize_from_state(snapshot)
     return pc, status
+
+
+def haze_production(pc):
+    """Return the column production in g/cm²/s and its layer-center profile.
+
+    The profile contains altitude_cm, pressure_dyn_cm2, and production_g_cm3_s.
+    Production includes chemical formation of HCaer1, HCaer2, and HCaer3.
+    """
+    names = pc.dat.species_names
+    molar_masses = pc.dat.species_mass
+    reactions = set(pc.dat.reaction_equations)
+    usol = pc.wrk.usol
+    production = np.zeros(pc.var.nz)
+    for species in ('HCaer1', 'HCaer2', 'HCaer3'):
+        rates = pc.production_and_loss(species, usol)
+        chemical = [label in reactions for label in rates.production_rx]
+        mass_per_molecule = molar_masses[names.index(species)] / Avogadro
+        production += rates.production[:, chemical].sum(axis=1) * mass_per_molecule
+
+    column_total = float(np.dot(production, pc.var.dz))
+    return column_total, {
+        'altitude_cm': pc.var.z,
+        'pressure_dyn_cm2': pc.wrk.pressure,
+        'production_g_cm3_s': production,
+    }
 
 
 def _dispatch(comm, mpi, grid, jobs, star_files):
