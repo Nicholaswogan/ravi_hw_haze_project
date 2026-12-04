@@ -68,10 +68,10 @@ def _model(flux_file, ch4_to_co2):
     return converged, pc.model_state().to_dict()
 
 
-def _run_case(job):
+def _run_case(job, star_files=STAR_FILES):
     star, index = job
     try:
-        converged, state = _model(STAR_FILES[star], RATIOS[index])
+        converged, state = _model(star_files[star], RATIOS[index])
     except Exception as error:
         return job, 'error', None, {
             'error_type': type(error).__name__,
@@ -82,37 +82,37 @@ def _run_case(job):
     return job, status, state, {}
 
 
-def _grid_metadata():
+def _grid_metadata(star_files=STAR_FILES):
     metadata = {
         'schema_version': SCHEMA_VERSION,
         'photochem_version': photochem_version,
         'co2_pressure_bar': CO2_PRESSURE,
         'irradiance_solar': 0.75,
     }
-    for path in (MECHANISM_FILE, SETTINGS_FILE, PT_FILE, *STAR_FILES.values()):
+    for path in (MECHANISM_FILE, SETTINGS_FILE, PT_FILE, *star_files.values()):
         metadata[f'sha256:{path.relative_to(ROOT).as_posix()}'] = sha256(path.read_bytes()).hexdigest()
     return metadata
 
 
-def _validate_grid(grid, metadata):
+def _validate_grid(grid, metadata, star_files=STAR_FILES):
     for key, value in metadata.items():
         if grid.attrs.get(key) != value:
             raise ValueError(f'Grid metadata mismatch for {key!r} in {grid.filename}')
     if not np.array_equal(grid['axes/ch4_to_co2'][...], RATIOS):
         raise ValueError(f'Grid ratio axis does not match in {grid.filename}')
-    if tuple(grid['axes/star'].asstr()[...]) != tuple(STAR_FILES):
+    if tuple(grid['axes/star'].asstr()[...]) != tuple(star_files):
         raise ValueError(f'Grid stellar axis does not match in {grid.filename}')
 
 
-def _prepare_grid(grid, metadata):
+def _prepare_grid(grid, metadata, star_files=STAR_FILES):
     if 'schema_version' in grid.attrs:
-        _validate_grid(grid, metadata)
+        _validate_grid(grid, metadata, star_files)
     elif len(grid) or len(grid.attrs):
         raise ValueError(f'Unrecognized grid file: {grid.filename}')
     else:
         grid.create_dataset('axes/ch4_to_co2', data=RATIOS)
-        grid.create_dataset('axes/star', data=np.array(list(STAR_FILES), dtype='S1'))
-        for star in STAR_FILES:
+        grid.create_dataset('axes/star', data=np.array(list(star_files), dtype='S1'))
+        for star in star_files:
             grid.create_group(f'cases/{star}')
         grid.attrs.update(metadata)
     if '_pending' in grid:
@@ -136,7 +136,7 @@ def _commit_result(grid, job):
     grid.flush()
 
 
-def _save_result(grid, result):
+def _save_result(grid, result, star_files=STAR_FILES):
     job, status, state, errors = result
     star, index = job
     ratio = RATIOS[index]
@@ -145,7 +145,7 @@ def _save_result(grid, result):
         'star': star,
         'ratio_index': index,
         'ch4_to_co2': ratio,
-        'spectrum': STAR_FILES[star].relative_to(ROOT).as_posix(),
+        'spectrum': star_files[star].relative_to(ROOT).as_posix(),
         'co2_pressure_bar': CO2_PRESSURE,
         'ch4_pressure_bar': ratio * CO2_PRESSURE,
         **errors,
@@ -160,13 +160,13 @@ def _save_result(grid, result):
     print(f'{star.upper()}  CH4/CO2={ratio:.6g}  {status}', flush=True)
 
 
-def load_case(filename, star, ratio):
+def load_case(filename, star, ratio, *, star_files=STAR_FILES):
     """Return a restored atmosphere and its convergence status."""
     star = star.lower()
-    if star not in STAR_FILES:
+    if star not in star_files:
         raise ValueError(f'Unknown star {star!r}')
     with h5py.File(filename, 'r') as grid:
-        _validate_grid(grid, _grid_metadata())
+        _validate_grid(grid, _grid_metadata(star_files), star_files)
         ratios = grid['axes/ch4_to_co2'][...]
         matches = np.flatnonzero(np.isclose(ratios, ratio, rtol=1.e-12, atol=0.0))
         if matches.size != 1:
@@ -181,15 +181,15 @@ def load_case(filename, star, ratio):
         state = {key: dataset[...] for key, dataset in group['state'].items()}
         saved_ratio = group.attrs['ch4_to_co2']
 
-    pc = make_model(STAR_FILES[star], saved_ratio)
+    pc = make_model(star_files[star], saved_ratio)
     pc.initialize_from_state(EvoAtmosphereState.from_dict(state))
     return pc, status
 
 
-def _dispatch(comm, mpi, grid, jobs):
+def _dispatch(comm, mpi, grid, jobs, star_files):
     if comm.size == 1:
         for job in jobs:
-            _save_result(grid, _run_case(job))
+            _save_result(grid, _run_case(job, star_files), star_files)
         return
 
     jobs = iter(jobs)
@@ -202,18 +202,19 @@ def _dispatch(comm, mpi, grid, jobs):
     source = mpi.Status()
     while active:
         result = comm.recv(source=mpi.ANY_SOURCE, status=source)
-        _save_result(grid, result)
+        _save_result(grid, result, star_files)
         job = next(jobs, None)
         comm.send(job, dest=source.Get_source())
         active -= job is None
 
 
-def main():
-    parser = argparse.ArgumentParser(description='Run the fresh-start Archean photochemical grid.')
-    parser.add_argument('--output', type=Path, default=GRID_FILE)
-    parser.add_argument('--stars', nargs='+', choices=tuple(STAR_FILES), default=tuple(STAR_FILES))
+def main(*, star_files=STAR_FILES, output=GRID_FILE, ratio_indices=range(len(RATIOS)),
+         description='Run the fresh-start Archean photochemical grid.'):
+    parser = argparse.ArgumentParser(description=description)
+    parser.add_argument('--output', type=Path, default=output)
+    parser.add_argument('--stars', nargs='+', choices=tuple(star_files), default=tuple(star_files))
     parser.add_argument('--ratio-indices', nargs='+', type=int, choices=range(len(RATIOS)),
-                        default=range(len(RATIOS)))
+                        default=ratio_indices)
     parser.add_argument('--retry-failed', action='store_true',
                         help='Rerun saved nonconverged and errored cases from scratch.')
     args = parser.parse_args()
@@ -227,13 +228,13 @@ def main():
     try:
         if comm.rank != 0:
             while (job := comm.recv(source=0)) is not None:
-                comm.send(_run_case(job), dest=0)
+                comm.send(_run_case(job, star_files), dest=0)
             return
 
-        metadata = _grid_metadata()
+        metadata = _grid_metadata(star_files)
         args.output.parent.mkdir(parents=True, exist_ok=True)
         with h5py.File(args.output, 'a') as grid:
-            _prepare_grid(grid, metadata)
+            _prepare_grid(grid, metadata, star_files)
             jobs = []
             for star in dict.fromkeys(args.stars):
                 for index in dict.fromkeys(args.ratio_indices):
@@ -242,7 +243,7 @@ def main():
                     if saved is None or (args.retry_failed and saved.attrs['status'] != 'converged'):
                         jobs.append(job)
             print(f'Running {len(jobs)} selected cases with {comm.size} MPI ranks.', flush=True)
-            _dispatch(comm, MPI, grid, jobs)
+            _dispatch(comm, MPI, grid, jobs, star_files)
     except (Exception, KeyboardInterrupt):
         if comm.size > 1:
             traceback.print_exc()

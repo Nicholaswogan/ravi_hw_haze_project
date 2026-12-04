@@ -11,7 +11,7 @@ def stellar_spectra():
     for i,stellar_flux in enumerate(stellar_fluxes):
         # K star
         stars.muscles_spectrum(
-            star_name='WASP-43',
+            star_name='HD85512',
             outputfile=os.path.join(THISFILE, f'input/kstar{labels[i]}.txt'),
             stellar_flux=stellar_flux
         )
