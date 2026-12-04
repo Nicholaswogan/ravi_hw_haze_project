@@ -1,4 +1,6 @@
 *
 !.gitignore
 !settings_archean_base.yaml
+!settings_modern.yaml
+!nominal_archean_pt.txt
 
