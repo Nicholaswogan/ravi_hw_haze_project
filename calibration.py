@@ -49,6 +49,14 @@ def modern_earth_like_eddy(pressure, tropopause_pressure=0.295):
     result = 10.**logk
     return float(result) if result.ndim == 0 else result
 
+def _set_calibration_particle_radii(guess):
+    # The coupled solver restores radii from the guess before running chemistry.
+    state = guess['photochem']
+    radii = state['particle_radius']
+    particle_names = state['species_names'][:radii.shape[0]].astype(str)
+    radii[:] = 1.e-4  # cm, including HCaer1 through HCaer3
+    radii[np.isin(particle_names, ('H2Oaer', 'CO2aer'))] = 1.e-2
+
 def modern_earth_calibration(from_file=False, save_file=True):
     """This run demonstrates that a albedo of 0.282 with a modern Earth setup
     gets the surface temperature, O3 column and CH4 surface concentrations about
@@ -91,6 +99,7 @@ def modern_earth_calibration(from_file=False, save_file=True):
             target_pressure=0.01,
         )
 
+    _set_calibration_particle_radii(guess)
     converged = model.find_steady_state(
         initial_guess=guess,
         solver_options={'verbose': True},
@@ -142,6 +151,7 @@ def archean_calibration(from_file=False, save_file=True, save_pt=False):
             target_pressure=0.01,
         )
 
+    _set_calibration_particle_radii(guess)
     converged = model.find_steady_state(
         initial_guess=guess,
         solver_options={'verbose': True},
