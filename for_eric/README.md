@@ -1,10 +1,8 @@
 # Nominal Archean inputs for ExoCAM-CARMA
 
-Generate the three atmosphere files and copy the matching stellar spectra by running `python export_for_eric.py` from the repository root in the `haze2` environment. The exporter uses the converged states in `results/photochemical_grid.h5`.
-
 ## Stellar spectra
 
-All three spectra were processed by `input_files.py` and scaled to the same bolometric irradiance, 0.75 times the modern solar constant (1020.75 W m⁻²). The files are the exact inputs used by Photochem. The two columns are wavelength in nm and spectral irradiance in mW m⁻² nm⁻¹.
+This directory contains three stellar spectra as detailed below. All are scale to 0.75 times the modern solar constant (1020.75 W/m^2)
 
 | Stellar type | Star | Spectrum file | Source |
 | --- | --- | --- | --- |
@@ -14,19 +12,25 @@ All three spectra were processed by `input_files.py` and scaled to the same bolo
 
 ## Photochemical simulations
 
-These are steady-state Photochem 0.9.3 runs with a common prescribed nominal Archean pressure–temperature profile from `calibration.py`, a CO₂ surface partial pressure of 0.025 bar, and a prescribed CH₄ surface partial pressure. Each selected run is near the onset of strong haze production for its spectrum.
+I have chosen a single representative steady-state Photochen 0.9.3 run for each stellar type (K, G and F). Each atmosphere has 1 bar of N2, 0.025 bar of CO2, various methane levels, and other boundary conditions. I chose each model so that it is roughly the minimum CH4/CO2 ratio required for a large haze production rate. Hotter stars need a larger CH4/CO2 to induce haze production.
 
 | Quantity | K | G | F |
 | --- | ---: | ---: | ---: |
 | Atmosphere file | `kstar_atmosphere.txt` | `gstar_atmosphere.txt` | `fstar_atmosphere.txt` |
 | Surface CH₄/CO₂ partial-pressure ratio | 0.063096 | 0.100000 | 0.398107 |
+| Surface CH₄ flux (relative to modern Earth) | 0.32× | 1.56× | 19.1× |
 | Photochem column haze production (g cm⁻² s⁻¹) | 1.170e-13 | 1.127e-13 | 1.076e-13 |
 | Pressure at peak volumetric haze production (bar) | 1.642e-6 | 9.333e-7 | 2.171e-8 |
 
+The modern Earth reference CH₄ flux is approximately 1.4e11 molecules cm⁻² s⁻¹.
+
 The atmosphere files are whitespace-delimited with a header beginning with `#`. Each row is a model layer center. The first three columns give altitude in km, pressure in bar, and temperature in K. The gas columns give dimensionless volume mixing ratios relative to total gas, including water vapor. The export clips tiny negative solver residuals in the gas mixing ratios to zero. The last column gives the sum of HCaer1, HCaer2, and HCaer3 chemical production in g cm⁻³ s⁻¹. The column rates above are the layer-thickness-weighted integrals of those profiles.
 
-### Recommended GCM haze source
+### Recommendations for GCM calculations
 
-Use **2e-14, 2e-13, and 2e-12 g cm⁻² s⁻¹** for each star. The absolute Photochem rates are uncertain, so these runs bracket the estimated source across two decades. Treat the rates as column inputs on the illuminated hemisphere and set production to zero on the nightside. With a uniform source on the dayside, the global mean is half the specified column rate.
+I recommend adopting the dry composition in each `*_atmosphere.txt` file. This includes N2, CH4, CO2, C2H6, etc. The GCM can of course compute its own H2O profile.
 
-For a parameterized source, evaluate a Gaussian in log₁₀(pressure) centered at the peak pressure in the table, with a standard deviation of 0.5 dex. Use it as a shape for volumetric production and normalize it using the GCM layer thicknesses so that the sum of layer mass inputs equals the chosen column rate. If the peak lies above the GCM lid, inject the prescribed column mass input into the top layer. The exported Photochem profile can be used to compare the parameterized shape against the original source.
+For haze production I recommend using **2e-14, 2e-13, and 2e-12 g cm⁻² s⁻¹** for each case. The middle value is close to the haze production predicted by Photochem. The lowest value is about Titan's haze production rate, while the highest value is roughly the largest haze production rate predicted by photochem in the limit that CH4/CO2 ratio approaches 1. Stated simply, this is 1x, 10x and 100x Titan's haze production rate. We cannot directly trust the haze production from Photochem. Treat the rates as column inputs on the illuminated hemisphere and set production to zero on the nightside.
+
+I recommend using a parameterize haze production profile for simplicity. Perhaps center the Gaussian at the log10(pressure) in the table above, then use a standard deviation of something like 0.5 dex. Use it as a shape for volumetric production and normalize it using the GCM layer thicknesses so that the sum of layer mass inputs equals the chosen column rate. If the peak lies above the GCM lid, inject the prescribed column mass input into the top layer. The exported Photochem profile (see `*_atmosphere.txt` files) can be used to compare the parameterized shape against the original source.
+
