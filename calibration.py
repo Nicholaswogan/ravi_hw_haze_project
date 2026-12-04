@@ -49,7 +49,67 @@ def modern_earth_like_eddy(pressure, tropopause_pressure=0.295):
     result = 10.**logk
     return float(result) if result.ndim == 0 else result
 
-def main(from_file=False, save_file=True):
+def modern_earth_calibration(from_file=False, save_file=True):
+    """This run demonstrates that a albedo of 0.282 with a modern Earth setup
+    gets the surface temperature, O3 column and CH4 surface concentrations about
+    right. This motivates the use of 0.282 albedo in the Archean model.
+    """
+
+    model = coupled.CoupledPhotochemistryClimate(
+        mechanism_file='input/zahnle_HNOC.yaml',
+        settings_file='input/settings_modern.yaml',
+        flux_file='input/gstar.txt',
+    )
+    model.pc.var.atol = 1.e-20
+    model.pc.var.verbose = 0
+    model.pc.var.max_order = 1
+    model.c.verbose = False
+
+    # Eddy diffusion
+    pressure = np.geomspace(100., 1.e-9, 300)  # bar
+    edd = modern_earth_like_eddy(pressure)
+    edd_pressure = pressure * 1.e6  # dyn/cm2
+
+    guess = model.initial_guess(
+        edd=edd,
+        edd_pressure=edd_pressure,
+        target_pressure=0.01,
+    )
+    if from_file:
+        with open('results/modern.pkl','rb') as f:
+            guess = pickle.load(f)
+    else:
+
+        # Eddy diffusion
+        pressure = np.geomspace(100., 1.e-9, 300)  # bar
+        edd = modern_earth_like_eddy(pressure)
+        edd_pressure = pressure * 1.e6  # dyn/cm2
+
+        guess = model.initial_guess(
+            edd=edd,
+            edd_pressure=edd_pressure,
+            target_pressure=0.01,
+        )
+
+    converged = model.find_steady_state(
+        initial_guess=guess,
+        solver_options={'verbose': True},
+    )
+    print(f'Model converged: {converged}')
+    print(f'Surface temperature: {model.c.T_surf:.1f} K')
+
+    pc = model.pc
+    o3_density = pc.wrk.densities[pc.dat.species_names.index('O3')]
+    o3_column_du = np.sum(o3_density * pc.var.dz) / 2.687e16  # molecules/cm2 per DU
+    ch4_surface_ppm = pc.mole_fraction_dict()['CH4'][0] * 1.e6
+    print(f'Total O3 column: {o3_column_du:.1f} DU')
+    print(f'CH4 surface mixing ratio: {ch4_surface_ppm:.3f} ppm')
+
+    if save_file:
+        with open('results/modern.pkl', 'wb') as f:
+            pickle.dump(model.model_state(), f)
+
+def archean_calibration(from_file=False, save_file=True, save_pt=False):
 
     model = coupled.CoupledPhotochemistryClimate(
         mechanism_file='input/zahnle_HNOC.yaml',
@@ -66,18 +126,20 @@ def main(from_file=False, save_file=True):
     model.pc.set_lower_bc('CO2', bc_type='press', press=p_co2)
     model.pc.set_lower_bc('CH4', bc_type='press', press=p_co2*0.1)
 
-    # Eddy diffusion
-    pressure = np.geomspace(100., 1.e-9, 300)  # bar
-    edd = modern_earth_like_eddy(pressure)
-    edd_pressure = pressure * 1.e6  # dyn/cm2
-
     if from_file:
         with open('results/calibration.pkl','rb') as f:
             guess = pickle.load(f)
     else:
+
+        # Eddy diffusion
+        pressure = np.geomspace(100., 1.e-9, 300)  # bar
+        edd = modern_earth_like_eddy(pressure)
+        edd_pressure = pressure * 1.e6  # dyn/cm2
+
         guess = model.initial_guess(
             edd=edd,
             edd_pressure=edd_pressure,
+            target_pressure=0.01,
         )
 
     converged = model.find_steady_state(
@@ -91,5 +153,16 @@ def main(from_file=False, save_file=True):
         with open('results/calibration.pkl', 'wb') as f:
             pickle.dump(model.model_state(), f)
 
+    if save_pt:
+        if not converged or not model.solver.chemistry_converged:
+            raise RuntimeError('Archean calibration must converge before exporting the P-T profile.')
+        profile = model.model_state()['coupling']
+        np.savetxt(
+            'input/nominal_archean_pt.txt',
+            np.column_stack((profile['pressure'], profile['temperature'])),
+            header='Pressure (dyn/cm^2)    Temperature (K)',
+        )
+
 if __name__ == '__main__':
-    main(from_file=True, save_file=False)
+    modern_earth_calibration(from_file=False, save_file=True)
+    archean_calibration(from_file=False, save_file=True, save_pt=True)
