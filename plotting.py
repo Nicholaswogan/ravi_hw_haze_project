@@ -22,6 +22,44 @@ STARS = {
 }
 
 
+def column_photolysis_rates(pc):
+    """Return column-integrated CH4 and combined CO2 + H2O photolysis rates."""
+    equations = pc.dat.reaction_equations
+    reactants = np.array([
+        equations[index - 1].split('+', 1)[0].strip()
+        for index in pc.dat.photonums
+    ])
+    frequencies = pc.wrk.prates
+    densities = pc.wrk.densities
+    names = pc.dat.species_names
+    dz = pc.var.dz
+    rates = {}
+    for species in ('CO2', 'H2O', 'CH4'):
+        frequency = frequencies[:, reactants == species].sum(axis=1)
+        rates[species] = np.dot(frequency * densities[names.index(species)], dz)
+    return rates['CH4'], rates['CO2'] + rates['H2O']
+
+
+C2H_CHANNELS = {
+    'O + C2H => CO + CH': ('Atomic O', '-'),
+    'C2H + HCN => HCCCN + H': ('HCN → HCCCN', '--'),
+    'C2H + C2H2 => C4H2 + H': ('C₂H₂ → C₄H₂', '-.'),
+    'C2H + C4H2 => HCaer1 + H': ('C₄H₂ → HCaer1', ':'),
+}
+
+
+def c2h_loss_fractions(pc):
+    """Fractions of total chemical C2H loss in the selected channels."""
+    rates = pc.production_and_loss('C2H', pc.wrk.usol)
+    reactions = set(pc.dat.reaction_equations)
+    chemical = {label: rate for label, rate in zip(rates.loss_rx, rates.integrated_loss, strict=True)
+                if label in reactions}
+    total = sum(chemical.values())
+    if total <= 0:
+        return np.full(len(C2H_CHANNELS), np.nan)
+    return np.array([chemical.get(channel, 0.0) / total for channel in C2H_CHANNELS])
+
+
 def load_diagnostics(filename, star_files=STAR_FILES):
     with h5py.File(filename, 'r') as saved:
         ratios = saved['axes/ch4_to_co2'][...]
@@ -36,12 +74,16 @@ def load_diagnostics(filename, star_files=STAR_FILES):
     for star, indices in converged.items():
         haze = np.full(ratios.shape, np.nan)
         methane = np.full(ratios.shape, np.nan)
+        photolysis = np.full((len(ratios), 2), np.nan)
+        fractions = np.full((len(ratios), len(C2H_CHANNELS)), np.nan)
         pc = None
         for index in sorted(indices):
             pc, _ = load_case(filename, star, ratios[index], pc=pc, star_files=star_files)
             haze[index], _ = haze_production(pc)
             methane[index] = pc.gas_fluxes()[0]['CH4']
-        diagnostics[star] = haze, methane
+            fractions[index] = c2h_loss_fractions(pc)
+            photolysis[index] = column_photolysis_rates(pc)
+        diagnostics[star] = haze, methane, fractions, photolysis
     return ratios, diagnostics, context
 
 
@@ -66,16 +108,17 @@ def first_haze_crossing(ratios, haze, methane):
 
 def plot_haze_methane(filename, output, show=False):
     import matplotlib.pyplot as plt
+    from matplotlib.lines import Line2D
     from matplotlib.ticker import FixedLocator, FormatStrFormatter
 
     ratios, diagnostics, (irradiance, co2_pressure) = load_diagnostics(filename)
-    series = [(*STARS[star], '-', haze, methane) for star, (haze, methane) in diagnostics.items()]
-    if not any(np.isfinite(haze).any() for haze, _ in diagnostics.values()):
+    series = [(*STARS[star], *values) for star, values in diagnostics.items()]
+    if not any(np.isfinite(haze).any() for haze, *_ in diagnostics.values()):
         raise ValueError(f'No converged cases to plot in {filename}')
 
     with plt.style.context('default'):
-        fig, (haze_ax, methane_ax) = plt.subplots(
-            2, 1, figsize=(6.8, 6.7), sharex=True, layout='constrained'
+        fig, (haze_ax, methane_ax, loss_ax) = plt.subplots(
+            3, 1, figsize=(7, 9), sharex=True, layout='constrained'
         )
         fig.suptitle(
             f'Haze production and methane supply\n'
@@ -83,7 +126,7 @@ def plot_haze_methane(filename, output, show=False):
             fontsize=14,
         )
         haze_ax.set_yscale('log', nonpositive='mask')
-        signed_flux = any(np.any(methane <= 0) for *_, methane in series)
+        signed_flux = any(np.any(methane <= 0) for *_, methane, _, _ in series)
         if signed_flux:
             methane_ax.set_yscale('symlog', linthresh=METHANE_REFERENCE / 100)
         else:
@@ -92,7 +135,15 @@ def plot_haze_methane(filename, output, show=False):
         methane_ax.set_xlim(ratios[0] * 0.92, ratios[-1] * 1.08)
         methane_ax.xaxis.set_major_locator(FixedLocator([0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0]))
         methane_ax.xaxis.set_major_formatter(FormatStrFormatter('%g'))
-        methane_ax.set_xlabel('Surface CH₄/CO₂ ratio')
+        loss_ax.set_xlabel('Surface CH₄/CO₂ ratio')
+        loss_ax.set_ylabel('Share of chemical C₂H loss (%)')
+        loss_ax.set_yscale('log', nonpositive='mask')
+        loss_ax.grid(axis='y', color='0.9')
+        loss_ax.set_axisbelow(True)
+        handles = [Line2D([0], [0], color='0.25', linestyle=style, label=label)
+                   for label, style in C2H_CHANNELS.values()]
+        loss_ax.legend(handles=handles, loc='lower center', bbox_to_anchor=(0.5, 1.02),
+                       ncols=2, frameon=False, fontsize=9)
         haze_ax.set_ylabel('Column haze production\n(g cm⁻² s⁻¹)')
         methane_ax.set_ylabel('Surface CH₄ flux\n(molecules cm⁻² s⁻¹)')
         for ax, reference, label in (
@@ -107,11 +158,21 @@ def plot_haze_methane(filename, output, show=False):
                 xytext=(0, 5), textcoords='offset points', color='0.35', fontsize=8,
             )
 
-        for label, color, marker, linestyle, haze, methane in series:
+        for label, color, marker, haze, methane, fractions, photolysis in series:
             style = {'color': color, 'marker': marker, 'markersize': 3.4,
-                     'linewidth': 1.65, 'linestyle': linestyle}
+                     'linewidth': 1.65}
             haze_ax.plot(ratios, haze, label=label, **style)
             methane_ax.plot(ratios, methane, **style)
+            for index, (_, linestyle) in enumerate(C2H_CHANNELS.values()):
+                loss_ax.plot(ratios, 100 * fractions[:, index], color=color, linestyle=linestyle)
+            above = np.flatnonzero(haze >= HAZE_REFERENCE)
+            if above.size:
+                index = above[0]
+                ch4, co2_h2o = photolysis[index]
+                ratio = co2_h2o / ch4 if ch4 > 0 else np.nan
+                print(f'{label} at first saved case above the benchmark (CH₄/CO₂={ratios[index]:.4f}): '
+                      f'CH₄ photolysis {ch4:.3e}, CO₂ + H₂O photolysis {co2_h2o:.3e} '
+                      f'molecules cm⁻² s⁻¹ (column rates); ratio {ratio:.3g}')
             crossing = first_haze_crossing(ratios, haze, methane)
             if crossing is None:
                 print(f'{label} has no bracketed upward crossing.')
