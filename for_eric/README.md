@@ -1,5 +1,7 @@
 # Nominal Archean inputs for ExoCAM-CARMA
 
+Handoff version: v0.1.0
+
 ## Stellar spectra
 
 This directory contains three stellar spectra as detailed below. All are scale to 0.75 times the modern solar constant (1020.75 W/m^2)
