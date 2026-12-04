@@ -118,11 +118,13 @@ def main():
     )
 
     stellar_spectra()
+    peacock_spectra()
+
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description='Prepare the photochemical grid inputs.')
     parser.add_argument('--peacock', action='store_true',
-                        help='Generate the alternate HD 32147 and iota Hor spectra.')
+                        help='Generate only the Peacock HD 32147 and iota Hor spectra.')
     args = parser.parse_args()
     if args.peacock:
         peacock_spectra()

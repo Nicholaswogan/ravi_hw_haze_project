@@ -278,22 +278,32 @@ def plot_hwo_targets(cache, output, show=False):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    plots = parser.add_subparsers(dest='plot', required=True)
+    haze_output = ROOT / 'figures/haze_methane.png'
+    targets_output = ROOT / 'figures/hwo_target_temperatures.png'
+    targets_cache = ROOT / 'results/cache/tss_arc.csv'
+
+    parser = argparse.ArgumentParser(
+        description=__doc__, epilog='With no subcommand, generate all figures.'
+    )
+    plots = parser.add_subparsers(dest='plot')
     haze = plots.add_parser('haze-methane', help='Plot haze production and methane supply across the grid.')
     haze.add_argument('--grid', type=Path, default=GRID_FILE)
-    haze.add_argument('--output', type=Path, default=ROOT / 'figures/haze_methane.png')
+    haze.add_argument('--output', type=Path, default=haze_output)
     haze.add_argument('--show', action='store_true', help='Display the figure after saving it.')
     targets = plots.add_parser('hwo-targets', help='Plot effective temperatures of HWO Tier 1 and 2 stars.')
-    targets.add_argument('--cache', type=Path, default=ROOT / 'results/cache/tss_arc.csv')
-    targets.add_argument('--output', type=Path, default=ROOT / 'figures/hwo_target_temperatures.png')
+    targets.add_argument('--cache', type=Path, default=targets_cache)
+    targets.add_argument('--output', type=Path, default=targets_output)
     targets.add_argument('--show', action='store_true')
+    parser.set_defaults(show=False)
     args = parser.parse_args()
     if not args.show:
         import matplotlib
 
         matplotlib.use('Agg')
-    if args.plot == 'hwo-targets':
+    if args.plot is None:
+        plot_haze_methane(GRID_FILE, haze_output, args.show)
+        plot_hwo_targets(targets_cache, targets_output, args.show)
+    elif args.plot == 'hwo-targets':
         plot_hwo_targets(args.cache, args.output, args.show)
     else:
         plot_haze_methane(args.grid, args.output, args.show)
